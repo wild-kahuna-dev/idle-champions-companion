@@ -1,2 +1,3 @@
 @echo off
-start "" powershell.exe -NoProfile -WindowStyle Hidden -STA -File "%~dp0Preview.ps1" -View Panel
+powershell.exe -NoProfile -File "%~dp0Open-Mock.ps1" -View Companion
+if errorlevel 1 pause

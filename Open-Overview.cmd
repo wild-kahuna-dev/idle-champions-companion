@@ -1,4 +1,3 @@
 @echo off
-cd /d "%~dp0"
-python Build-Overview.py --open %*
+powershell.exe -NoProfile -File "%~dp0Open-Mock.ps1" -View Both %*
 if errorlevel 1 pause

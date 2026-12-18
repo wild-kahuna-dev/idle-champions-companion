@@ -1,3 +1,3 @@
 @echo off
-cd /d "%~dp0"
-start "" "%~dp0runtime\AutoHotkeyU64.exe" "%~dp0Studio.ahk"
+powershell.exe -NoProfile -File "%~dp0Open-Mock.ps1" -View Overview
+if errorlevel 1 pause
