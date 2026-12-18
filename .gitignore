@@ -1,0 +1,24 @@
+# User-local data, game exports and generated inventory
+Catalog.json
+Catalog.next
+Parties.json
+Parties.json.*
+choices.tsv
+Options.tsv
+Missions.tsv
+Potions.tsv
+layouts.tsv
+layout-rosters.tsv
+node-path.txt
+*.log
+*.log.*
+*.bak
+*.tmp
+*.zip
+*.exe
+runtime/
+work-notes/
+private-data/
+idle_champions_user_details*.json
+cached_definitions.json
+Companion-review.ahk
