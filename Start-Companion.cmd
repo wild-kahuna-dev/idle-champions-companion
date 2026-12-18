@@ -1,3 +1,3 @@
 @echo off
-cd /d "%~dp0"
-start "" "%~dp0runtime\AutoHotkeyU64.exe" "%~dp0Companion.ahk"
+powershell.exe -NoProfile -File "%~dp0Open-Mock.ps1" -View Companion
+if errorlevel 1 pause

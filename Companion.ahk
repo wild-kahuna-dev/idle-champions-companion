@@ -23,10 +23,13 @@ if (mode="--resume-session" && RegExMatch(A_Args[2],"^\d{14}$") && RegExMatch(A_
 IniRead, starts, Companion.ini, Schedule, Start, 22:00
 IniRead, ends, Companion.ini, Schedule, End, 07:00
 IniRead, every, Companion.ini, Schedule, IntervalMinutes, 60
-guides := mode="--test" ? loadChoices() : loadProfiles()
+partyStatus := statusOnly && A_Args[1]="--party-state"
+if !partyStatus
+    guides := mode="--test" ? loadChoices() : loadProfiles()
 logfile := A_ScriptDir "\progress.log"
-lock := DllCall("CreateMutex","Ptr",0,"Int",0,"Str",statusOnly ? "Local\ICPartyProbe_v1" : "Local\ICPartyWatch_v1","Ptr")
-if (!lock || A_LastError=183)
+if !partyStatus
+    lock := DllCall("CreateMutex","Ptr",0,"Int",0,"Str",statusOnly ? "Local\ICPartyProbe_v1" : "Local\ICPartyWatch_v1","Ptr")
+if (!partyStatus && (!lock || A_LastError=183))
     ExitApp, 3
 #include %A_ScriptDir%\IC-Script-Hub\AddOns\IC_Core\MemoryRead\IC_DialogManager_Class.ahk
 FileRead, data, IC-Script-Hub\AddOns\IC_Core\MemoryRead\CurrentPointers.json
@@ -47,6 +50,11 @@ if (mode="--test") {
 }
 if (mode="--probe"){
     try {
+        if partyStatus {
+            x := snapshot(false,true)
+            FileAppend, % x.id "|" x.zone "|" x.obj "|" x.team, *, UTF-8-RAW
+            ExitApp
+        }
         x := snapshot(true)
         if (statusOnly) {
             reportText := x.summary Chr(10) x.reason Chr(10) profileText(x) "Map " x.campaign Chr(10) x.favorites
@@ -761,7 +769,7 @@ deliver(x,key){
 num(v,lo,hi){
     return RegExMatch(v,"^\d+$") && v>=lo && v<=hi
 }
-snapshot(withChoices:=false){
+snapshot(withChoices:=false,partyOnly:=false){
     global path,p,partySettings
     static cachedPID,manager,settings,dm
     WinGet, windows, List, ahk_exe %path% ahk_class UnityWndClass
@@ -793,6 +801,21 @@ snapshot(withChoices:=false){
     a := inst.ActiveCampaignData
     obj := a.currentObjective.ID.Read()
     zone := a.currentAreaID.Read()
+    if partyOnly {
+        slots := inst.Controller.formation.slots
+        size := slots.size.Read()
+        if (!num(id,1,3) || !num(zone,1,99999) || !num(obj,1,999999) || !num(size,1,14))
+            throw Exception("Waiting for active adventure")
+        team := ""
+        Loop, %size% {
+            hero := slots[A_Index-1].hero.def.ID.Read()
+            if num(hero,1,9999)
+                team .= (team="" ? "" : ",") hero
+        }
+        if (id!=user.ActiveUserGameInstance.Read() || obj!=a.currentObjective.ID.Read())
+            throw Exception("Party changed during read")
+        return {id:id,zone:zone,obj:obj,team:team}
+    }
     high := a.highestAvailableAreaID.Read()
     auto := inst.Screen.uiController.topBar.objectiveProgressBox.areaBar.autoProgressButton.toggled.Read()
     slots := inst.Controller.formation.slots
