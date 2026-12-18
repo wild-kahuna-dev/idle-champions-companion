@@ -110,3 +110,65 @@ cycleTests(){
 }
 
 
+
+; Buy only a configured champion which is already selected in an empty seat,
+; has level zero, and has a verified affordable gold price.
+nextPurchase(r,attempted,onlySeat:=0){
+    global partySettings
+    if (!IsObject(r.slotHeroes) || !IsObject(r.candidates) || r.dialogs || r.resetting)
+        return 0
+    empty := false
+    for _,hero in r.slotHeroes
+        if (hero=0)
+            empty := true
+    if !empty
+        return 0
+    gold := priceRank(r.gold), best := 0, bestPrice := 0
+    for seat,item in r.candidates {
+        if ((onlySeat && seat!=onlySeat) || r.selected.HasKey(seat) || attempted.HasKey(item.hero) || !partySettings[r.id].caps.HasKey(item.hero))
+            continue
+        price := priceRank(item.price)
+        if (price>0 && price<=gold && (best=0 || price>bestPrice))
+            best := seat, bestPrice := price
+    }
+    return best
+}
+purchaseResult(r,request){
+    if (r.token=request.token)
+        return 0
+    if (r.slotHeroes.Length()!=request.slots.Length() || r.selected[request.seat]!=request.hero || r.levels[request.seat]<1)
+        return -1
+    added := 0
+    for index,hero in r.slotHeroes {
+        original := request.slots[index]
+        if (hero=original)
+            continue
+        if (original!=0 || hero!=request.hero)
+            return -1
+        added++
+    }
+    return added=1 ? 1 : -1
+}
+
+purchaseTests(){
+    global partySettings
+    saved := partySettings
+    partySettings := {1:{caps:{57:0}}}
+    r := {id:1,token:"old",slotHeroes:[6,0],selected:{6:6},levels:{6:100},gold:"1e6",candidates:{1:{hero:57,price:"100"}}}
+    if (nextPurchase(r,{})!=1 || nextPurchase(r,{57:true})!=0)
+        ExitApp, 61
+    request := {hero:57,seat:1,slots:r.slotHeroes,token:r.token}
+    if (purchaseResult(r,request)!=0)
+        ExitApp, 62
+    after := {token:"new",slotHeroes:[6,57],selected:{6:6,1:57},levels:{1:1}}
+    if (purchaseResult(after,request)!=1)
+        ExitApp, 63
+    after.slotHeroes := [57,6]
+    if (purchaseResult(after,request)!=-1)
+        ExitApp, 64
+    r.slotHeroes := [6,28]
+    if nextPurchase(r,{})
+        ExitApp, 65
+    partySettings := saved
+    FileAppend, PASS configured champion purchase guards. , *
+}

@@ -144,11 +144,11 @@ showChoices(msg){
 }
 
 resizePanel(w,h){
-    if (w<290 || h<440)
+    if (w<290 || h<460)
         return
     inner := w-36
     third := Floor((inner-16)/3)
-    for _,ctrl in ["Title","Info","Message","Header","Divider","PendingHeader","Advice","Notice"]
+    for _,ctrl in ["Title","Info","Message","Header","Divider","PendingHeader","Advice","Notice","GuideButton"]
         GuiControl, Move, %ctrl%, % "w" inner
     for index,ctrl in ["TryButton","NowButton","NightButton"]
         GuiControl, Move, %ctrl%, % "x" (18+(index-1)*(third+8)) " w" third
@@ -156,3 +156,58 @@ resizePanel(w,h){
 
 
 
+
+partyGuideText(r){
+    global partySettings,guides
+    static names := {}
+    if !names.Count() {
+        FileRead, data, *P65001 %A_ScriptDir%\Catalog.json
+        catalog := JSON._CreateObject(JSON.JS.JSON.parse(data))
+        for _,h in catalog.Heroes
+            names[h.Id] := h.Name
+    }
+    cfg := partySettings[r.id], nl := Chr(13) Chr(10)
+    if !IsObject(cfg)
+        return "No profile for the active party."
+    matchedCount := 0
+    for _,hero in r.selected
+        if cfg.caps.HasKey(hero)
+            matchedCount++
+    lines := cfg.Name "  /  " matchedCount " of " cfg.Team.Length() " configured champions deployed" nl nl
+    for _,member in cfg.Team {
+        name := names[member.Hero]
+        if (name="")
+            name := "Champion " member.Hero
+        IniRead, seat, seats.ini, Seats, % member.Hero, 0
+        status := r.selected[seat]=member.Hero ? "In formation" : r.selected.HasKey(seat) ? "Seat occupied" : "Add to party"
+        lines .= name "  (Seat " seat ")   |   " status nl
+        matched := false
+        for _,g in guides {
+            if (g.party!=r.id || g.hero!=member.Hero)
+                continue
+            matched := true
+            choice := g.advice
+            if !g.wanted.Count() {
+                available := ""
+                for _,option in g.options
+                    available .= (available="" ? "" : " / ") option
+                choice := "Manual: " available
+            }
+            lines .= "    Level " g.level "  -  " choice nl
+        }
+        if !matched
+            lines .= "    No specialization recommendation" nl
+        lines .= nl
+    }
+    lines .= formationText(r) nl nl
+    if (!cfg.Map || !cfg.Favorite)
+        lines .= "No formation favorite is mapped. Save the recommended layout in game, then enter its map and save ID in Config." nl
+    else
+        lines .= "Mapped favorite: " cfg.Favorite " (map " cfg.Map ")" nl
+    return lines
+}
+updatePartyGuide(r){
+    global guideWindow
+    if guideWindow
+        GuiControl, Guide:, GuideText, % partyGuideText(r)
+}

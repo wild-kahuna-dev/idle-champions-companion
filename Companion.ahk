@@ -41,6 +41,7 @@ live := false
 logfile := A_ScriptDir "\companion.log"
 if (mode="--test") {
     profileTests()
+    purchaseTests()
     cycleTests()
     tests()
     ExitApp
@@ -74,7 +75,7 @@ if (mode="--probe"){
         ExitApp, 2
     }
 }
-Gui, +AlwaysOnTop +Resize +MinSize300x440 +HwndPanelWindow
+Gui, +AlwaysOnTop +Resize +MinSize300x480 +HwndPanelWindow
 themeInit(PanelWindow)
 setWindowIcon(PanelWindow,"Party.ico","IdleChampions.PartyCompanion")
 Menu, Tray, Icon, Party.ico
@@ -100,6 +101,9 @@ styleAction("NowButton",0x204860,0xB5E9FF,0x101F30)
 styleAction("NightButton",0x302F54,0xDDD8FF,0x101F30)
 Gui, Font, s9 c91B7C8 Norm, Segoe UI
 Gui, Add, Text, x18 y407 w320 h24 vNotice Center, Start / stop     •     Level once     •     Night
+Gui, Font, s10 Bold, Segoe UI
+Gui, Add, Button, x18 y435 w320 h35 vGuideButton gOpenGuide, Party roster & formation
+styleAction("GuideButton",0x204860,0xB5E9FF,0x101F30)
 Menu, Tray, NoStandard
 Menu, Tray, Add, Show companion, ShowPanel
 Menu, Tray, Add, Pause, PauseNow
@@ -114,7 +118,7 @@ Hotkey, ^!p, PauseNow
 Hotkey, ^!x, GuiClose
 if (mode="--smoke"){
     Gui, Show, Hide w300 h460, Layout check
-    resizePanel(300,460)
+    resizePanel(300,480)
     GuiControlGet, dims, Pos, Advice
     if (Abs(dimsW-264)>2 || Abs(dimsH-86)>2)
         ExitApp, 16
@@ -208,7 +212,7 @@ if (mode!="")
 IniRead, winW, Companion.ini, Window, Width, 330
 IniRead, winH, Companion.ini, Window, Height, 390
 winW := num(winW,300,620) ? winW : 390
-winH := num(winH,440,480) ? winH : 440
+winH := num(winH,480,760) ? winH : 480
 Gui, Show, % "NoActivate w" winW " h" winH, Party Companion
 SetTimer, Preview, 1500
 SetTimer, Tick, 150
@@ -221,7 +225,7 @@ return
 GuiSize:
 if (A_EventInfo!=1) {
     resizePanel(A_GuiWidth,A_GuiHeight)
-    if (mode="" && A_EventInfo=0 && A_GuiWidth>=270 && A_GuiHeight>=440) {
+    if (mode="" && A_EventInfo=0 && A_GuiWidth>=270 && A_GuiHeight>=480) {
         winW := A_GuiWidth
         winH := A_GuiHeight
         SetTimer, SaveDims, -400
@@ -261,6 +265,8 @@ if (live || (mode!="" && mode!="--smoke"))
     return
 
 expectedChoice := ""
+purchasePending := ""
+purchaseTried := {}
 choiceSince := 0
 layoutPending := ""
 layoutTried := false
@@ -282,7 +288,7 @@ try {
         throw Exception(x.reason)
     if (!choiceOnly && x.amount!=100)
         throw Exception("Set the game level increment to x100 first.")
-    if (!num(x.obj,1,1000000) || !x.selected.Count())
+    if (!num(x.obj,1,1000000) || (!x.selected.Count() && !x.candidates.Count()))
         throw Exception("Wait for the active adventure and champions.")
     anchor := x.token
     boundID := x.id
@@ -349,6 +355,8 @@ try {
     peek := snapshot(true)
     if (live && (peek.id!=boundID || peek.hwnd!=boundHwnd || (peek.obj!=boundObj && !(farmLoop && peek.obj=0))))
         halt("Party or adventure changed. Click Start for the new party.")
+    latestParty := peek
+    updatePartyGuide(peek)
     if (peek.specializing || !live)
         showChoices(pendingChoices(peek))
     GuiControl,, Info, % peek.summary Chr(10) (peek.reason!="" ? peek.reason : partyProgress(peek))
@@ -375,6 +383,10 @@ try {
     }
     if (mode!="--smoke") {
         x := snapshot(waiting || IsObject(expectedChoice))
+        if waiting || x.specializing {
+            latestParty := x
+            updatePartyGuide(x)
+        }
         if waiting || x.specializing
             showChoices(pendingChoices(x))
     }
@@ -399,6 +411,7 @@ try {
                 return
             }
             anchor := x.token, waiting := true, expectedChoice := "", layoutPending := "", layoutTried := false
+            purchasePending := "", purchaseTried := {}
             runHighest := x.high, top := x.high, resetStarted := 0, changed := now, warned := false
             logLine("Modron restarted the configured speed free play.")
         } else if resetStarted {
@@ -410,6 +423,23 @@ try {
     }
     if (mode="")
         profileGuard(x)
+    if IsObject(purchasePending) {
+        result := purchaseResult(x,purchasePending)
+        if (result=1) {
+            anchor := x.token
+            purchasePending := ""
+            layoutTried := false
+            logLine("Verified champion purchase and placement")
+        } else if (result=-1) {
+            throw Exception("Formation changed during purchase. Review the party.")
+        } else if (now<purchasePending.deadline) {
+            nextDue := now+250
+            return
+        } else {
+            purchasePending := ""
+            logLine("No verified purchase or placement. Leaving champion unchanged.")
+        }
+    }
     if (layoutPending!="") {
         if (x.token=layoutPending && x.reason="") {
             anchor := layoutPending
@@ -531,6 +561,20 @@ try {
         throw Exception(x.reason)
     if (x.amount!=100)
         throw Exception("Set the game level increment to x100.")
+    if (mode="" && partySettings[x.id].AutoLevel && !x.transition && IsObject(x.candidates)) {
+        purchaseSeat := nextPurchase(x,purchaseTried)
+        if purchaseSeat {
+            current := snapshot()
+            if (current.token=anchor && current.candidates[purchaseSeat].hero=x.candidates[purchaseSeat].hero && nextPurchase(current,purchaseTried,purchaseSeat)=purchaseSeat && current.reason="" && !current.dialogs && verifyTarget(current) && !modifiers()) {
+                purchaseTried[current.candidates[purchaseSeat].hero] := true
+                purchasePending := {hero:current.candidates[purchaseSeat].hero,seat:purchaseSeat,token:current.token,slots:current.slotHeroes,deadline:clockMs()+4500}
+                if deliver(current,"F" purchaseSeat)
+                    logLine("Requested configured champion purchase, seat " purchaseSeat)
+                nextDue := clockMs()+450
+                return
+            }
+        }
+    }
     if (mode="" && !layoutTried && !x.transition && partySettings[x.id].AutoFormation) {
         layoutTried := true
         layoutPending := applyLayout(x)
@@ -569,6 +613,7 @@ try {
     }
     if waiting {
         waiting := false
+        purchaseTried := {}
         baseline := x.levels
         previous := x.levels
         settled := false
@@ -735,6 +780,11 @@ deliver(x,key){
             profileGuard(guard)
             if (guard.resetting=1 || guard.dialogs || guard.reason="Moving between areas" || (key="g" && guard.auto=1))
                 return false
+            if (RegExMatch(key,"^F") && !x.selected.HasKey(SubStr(key,2)+0)) {
+                seat := SubStr(key,2)+0
+                if (!guard.candidates.HasKey(seat) || guard.candidates[seat].hero!=x.candidates[seat].hero || nextPurchase(guard,{},seat)!=seat)
+                    return false
+            }
             if (!live || guard.token!=anchor || guard.reason!="" || guard.amount!=100 || !checkSession() || !verifyTarget(guard) || modifiers() || (key="g" && guard.auto!=0))
                 throw Exception("State changed during input. Check party.")
         }
@@ -805,11 +855,12 @@ snapshot(withChoices:=false){
         withChoices := true
     transition := inst.Controller.areaTransitioner.IsTransitioning_k__BackingField.Read()
     deployed := {}
-    selected := {}
+    selected := {}, candidates := {}, slotHeroes := []
     sig := ""
     Loop, % (num(n,1,14) ? n : 0) {
         hero := slots[A_Index-1].hero.def.ID.Read()
         sig .= "/" hero
+        slotHeroes.Push(hero+0)
         if num(hero,1,9999)
             deployed[hero] := true
     }
@@ -818,8 +869,15 @@ snapshot(withChoices:=false){
         item := boxes["value",A_Index-1,True]
         h := item.hero
         hero := h.def.ID.Read()
-        if !deployed.HasKey(hero)
+        if !deployed.HasKey(hero) {
+            if (num(hero,1,9999) && partySettings[id].caps.HasKey(hero) && h.def.SeatID.Read()=A_Index) {
+                lvl := h.level.Read()
+                price := item.levelUpButtonDisplay.lastCostText.Read()
+                if num(lvl,0,0)
+                    candidates[A_Index] := {hero:hero,price:price}
+            }
             continue
+        }
         seat := h.def.SeatID.Read()
         if (seat!=A_Index || selected.HasKey(seat))
             throw Exception("Seat identity changed.")
@@ -846,6 +904,8 @@ snapshot(withChoices:=false){
     r.summary := partyName "  /  " (zone>0 ? "Area " zone : "Loading") "  /  Auto-progress " onOff(auto)
     r.levels := levels
     r.selected := selected
+    r.candidates := candidates
+    r.slotHeroes := slotHeroes
     r.owned := owned
     if (withChoices || partySettings[id].RequireCore || partySettings[id].VerifyRun)
         readCore(user,r)
@@ -884,7 +944,7 @@ planKeys(r,deployed,selected){
             r.keys.Push("F" seat)
             r.plan .= "F" seat " "
         }
-        if (!r.keys.Length() || r.keys.Length()!=deployed.Count())
+        if (r.keys.Length()!=deployed.Count() || (!r.keys.Length() && !r.candidates.Count()))
             r.reason := "Cannot match all deployed champions"
     }
 }
@@ -940,3 +1000,32 @@ tests(){
     FileAppend, PASS layouts and guide and key planning and guards, *
 }
 
+
+OpenGuide:
+try {
+    latestParty := snapshot(true)
+    if !guideWindow {
+        Gui, Guide:New, +Owner1 +AlwaysOnTop +Resize +MinSize390x360 +HwndguideWindow
+        Gui, Guide:Color, 101F30, 1C3349
+        Gui, Guide:Font, s11 cF1F7FC, Segoe UI
+        Gui, Guide:Add, Edit, x14 y14 w510 h580 ReadOnly Multi -WantReturn +VScroll vGuideText
+        setWindowIcon(guideWindow,"Party.ico")
+        Gui, 1:Default
+    }
+    updatePartyGuide(latestParty)
+    Gui, Guide:Show, w538 h608, Active party guide
+} catch e {
+    GuiControl,, Message, % "Unable to read party guide. " e.Message
+}
+return
+
+GuideGuiSize:
+if (A_EventInfo!=1)
+    GuiControl, Guide:Move, GuideText, % "w" (A_GuiWidth-28) " h" (A_GuiHeight-28)
+return
+
+GuideGuiClose:
+GuideGuiEscape:
+Gui, Guide:Destroy
+guideWindow := 0
+return
